@@ -133,7 +133,7 @@ let document = anydoc::to_document(&bytes, None)?;
 - **Content-based format detection.** The format is read from the bytes themselves (PDF header, RTF open group, OLE stream names, ZIP package mimetype), so mislabeled files still convert correctly.
 - **Fast.** Pure Rust, no ML models, no external services. Median conversion time is under 5ms per document.
 - **Bindings that stay out of the way.** Node.js conversion runs on the libuv thread pool and never blocks the event loop; Python releases the GIL so other threads keep running. TypeScript types and Python stubs ship with the packages.
-- **PDF support built in.** Text-based PDFs convert locally through [pdf-inspector](https://github.com/firecrawl/pdf-inspector), no OCR service required.
+- **PDF support built in.** Text-based PDFs convert locally through [pdf-inspector](https://github.com/firecrawl/pdf-inspector), no OCR service required, and the conversion can [report what it observed](#pdf-metadata): page count, classification, and which pages need OCR.
 - **Agent ready.** Ships as an [Agent Skill](#agent-skill): one `npx skills add firecrawl/anydoc` and any agent can read office documents.
 
 ## Supported formats
@@ -198,6 +198,24 @@ Format::from_path(Path::new("report.odt")); // Some(Format::Odt)
 ```
 
 The same three functions exist in Node (`formatFromBytes`, ...) and Python (`anydoc.format_from_bytes`, ...).
+
+## PDF metadata
+
+PDF conversion classifies the document while it extracts. `to_markdown_bytes_with_metadata` reports that instead of discarding it - the same conversion as `to_markdown_bytes`, in the same single pass over the bytes:
+
+```rust
+let conversion = anydoc::to_markdown_bytes_with_metadata(&bytes, None)?;
+if let Some(pdf) = conversion.pdf {
+    // 1-indexed pages with no extractable text: absent from the Markdown.
+    if !pdf.pages_needing_ocr.is_empty() {
+        eprintln!("{} of {} pages need OCR", pdf.pages_needing_ocr.len(), pdf.page_count);
+    }
+}
+```
+
+`conversion.pdf` is `None` for every other format. They observe no page count and no OCR requirement, so they report absence rather than a zero that could not be told apart from an empty document. A PDF with no extractable text at all remains an `Unsupported` error.
+
+The same function exists in Node as `toMarkdownBytesWithMetadata`.
 
 ## Errors
 

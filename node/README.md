@@ -54,6 +54,29 @@ const fromCsv = await toMarkdownBytes(bytes, 'csv');
 const document = await toDocument(bytes);
 ```
 
+## PDF metadata
+
+PDF conversion classifies the document while it extracts. `toMarkdownBytesWithMetadata` reports that instead of discarding it - the same conversion as `toMarkdownBytes`, in the same single pass over the bytes:
+
+```js
+import { toMarkdownBytesWithMetadata } from '@firecrawl/anydoc';
+
+const { markdown, pdf } = await toMarkdownBytesWithMetadata(bytes);
+if (pdf?.pagesNeedingOcr.length) {
+  // 1-indexed pages with no extractable text: absent from the Markdown.
+  console.warn(`${pdf.pagesNeedingOcr.length} of ${pdf.pageCount} pages need OCR`);
+}
+```
+
+| Field               | Meaning                                                                        |
+| ------------------- | ------------------------------------------------------------------------------ |
+| `pageCount`         | Pages in the document, whether or not their text was extractable               |
+| `pdfType`           | `textBased`, `scanned`, `imageBased`, or `mixed`                               |
+| `pagesNeedingOcr`   | 1-indexed pages with no extractable text, which are missing from the Markdown  |
+| `hasEncodingIssues` | Broken font encodings were detected, so the extracted text may be garbled      |
+
+`pdf` is absent for every other format. They observe no page count and no OCR requirement, so they report nothing rather than a zero that could not be told apart from an empty document. A PDF with no extractable text at all still rejects with `unsupported`.
+
 ## Errors
 
 A conversion rejects only when no meaningful Markdown could come out of the file. The rejection is an `Error` whose `code` names what went wrong:

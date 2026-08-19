@@ -15,6 +15,7 @@ import {
   toDocument,
   toMarkdown,
   toMarkdownBytes,
+  toMarkdownBytesWithMetadata,
 } from './index.js'
 
 const fixture = (name) => fileURLToPath(new URL(`../tests/fixtures/${name}`, import.meta.url))
@@ -22,6 +23,7 @@ const fixture = (name) => fileURLToPath(new URL(`../tests/fixtures/${name}`, imp
 const OUTLINE = fixture('docx/handmade-outline.docx')
 const RICH = fixture('docx/handmade-rich.docx')
 const CSV = fixture('csv/sheet.csv')
+const PDF = fixture('pdf/text.pdf')
 const ENCRYPTED = fixture('malformed/encrypted--errors.odt')
 
 test('toMarkdown detects the format from the file content', async () => {
@@ -40,6 +42,25 @@ test('toMarkdownBytes detects the format when none is named', async () => {
   // CSV carries no signature, so it has to be named.
   await assert.rejects(toMarkdownBytes(await readFile(CSV)), /unrecognized file content/)
   assert.match(await toMarkdownBytes(await readFile(CSV), 'csv'), /\| --- \|/)
+})
+
+// The fixture PDF extracts page 1 and leaves page 2 for OCR, which is the
+// case the Markdown cannot express on its own.
+test('toMarkdownBytesWithMetadata reports what the PDF pipeline observed', async () => {
+  const { markdown, pdf } = await toMarkdownBytesWithMetadata(await readFile(PDF))
+  assert.match(markdown, /^# /m)
+  assert.equal(pdf.pageCount, 2)
+  assert.equal(pdf.pdfType, 'mixed')
+  assert.deepEqual(pdf.pagesNeedingOcr, [2])
+  assert.equal(pdf.hasEncodingIssues, false)
+})
+
+test('toMarkdownBytesWithMetadata converts identically, and claims no metadata it lacks', async () => {
+  const bytes = await readFile(RICH)
+  const { markdown, pdf } = await toMarkdownBytesWithMetadata(bytes, 'docx')
+  assert.equal(markdown, await toMarkdownBytes(bytes, 'docx'))
+  // A docx observes none of this, so it reports absence rather than zeroes.
+  assert.equal(pdf, undefined)
 })
 
 test('toDocument exposes the document model', async () => {

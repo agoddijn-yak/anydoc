@@ -10,11 +10,13 @@ pub mod model;
 
 mod error;
 mod formats;
+mod metadata;
 mod package;
 mod render;
 mod shared;
 
 pub use error::ConvertError;
+pub use metadata::{Conversion, PdfMetadata, PdfType};
 
 use render::markdown::document_to_markdown;
 
@@ -116,13 +118,31 @@ pub fn to_markdown_bytes(
     bytes: &[u8],
     format: impl Into<Option<Format>>,
 ) -> Result<String, ConvertError> {
+    Ok(to_markdown_bytes_with_metadata(bytes, format)?.markdown)
+}
+
+/// Convert an in-memory document to Markdown, keeping what the conversion
+/// observed about the source document. Same conversion as
+/// [`to_markdown_bytes`], same single pass over the bytes; it reports what
+/// the Markdown alone cannot carry.
+///
+/// Only PDFs observe anything ([`Conversion::pdf`]): page count, whether the
+/// document is text-based or scanned, which pages needed OCR and so are
+/// absent from the Markdown, and whether broken font encodings may have
+/// garbled it. Every other format reports `None`.
+pub fn to_markdown_bytes_with_metadata(
+    bytes: &[u8],
+    format: impl Into<Option<Format>>,
+) -> Result<Conversion, ConvertError> {
     let format = resolve_format(bytes, format.into())?;
     // PDFs convert to Markdown directly (pdf-inspector) without passing
     // through the document model.
     if format == Format::Pdf {
-        return formats::pdf::to_markdown(bytes);
+        let (markdown, pdf) = formats::pdf::to_markdown(bytes)?;
+        return Ok(Conversion { markdown, pdf: Some(pdf) });
     }
-    Ok(document_to_markdown(&to_document(bytes, format)?))
+    let markdown = document_to_markdown(&to_document(bytes, format)?);
+    Ok(Conversion { markdown, pdf: None })
 }
 
 /// Parse an in-memory document into the document model. Pass a [`Format`] to

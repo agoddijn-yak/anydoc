@@ -81,6 +81,20 @@ export declare const enum CellSlotKind {
   covered = 'covered'
 }
 
+/**
+ * A conversion's Markdown, plus what the format observed about the source
+ * document.
+ */
+export interface Conversion {
+  /** The GitHub-Flavored Markdown. */
+  markdown: string
+  /**
+   * What the PDF pipeline observed, and `null` for every other format,
+   * which observes none of it.
+   */
+  pdf?: PdfMetadata
+}
+
 export interface Document {
   blocks: Array<Block>
   /**
@@ -235,6 +249,44 @@ export declare const enum NoteKind {
   endnote = 'endnote'
 }
 
+/**
+ * What the PDF pipeline determined about a PDF in the course of converting
+ * it. Costs nothing beyond the conversion itself: it is the same single
+ * pass, reported instead of discarded.
+ */
+export interface PdfMetadata {
+  /** Pages in the document, whether or not their text was extractable. */
+  pageCount: number
+  /** How the document stores its content. */
+  pdfType: PdfType
+  /**
+   * 1-indexed pages whose text was not extractable and would need OCR.
+   * Non-empty here means the Markdown is missing those pages: the rest of
+   * the document still converted.
+   */
+  pagesNeedingOcr: Array<number>
+  /**
+   * Broken font encodings were detected, so the extracted text may be
+   * garbled even though extraction succeeded.
+   */
+  hasEncodingIssues: boolean
+}
+
+/**
+ * How a PDF stores its content, which is what decides whether text
+ * extraction can reach it.
+ */
+export declare const enum PdfType {
+  /** Extractable text (the document carries text operators). */
+  textBased = 'textBased',
+  /** Scanned: images only, no text operators. */
+  scanned = 'scanned',
+  /** Mostly images, with minimal or no text. */
+  imageBased = 'imageBased',
+  /** Text on some pages, image-heavy on others. */
+  mixed = 'mixed'
+}
+
 /** Fully resolved character style. */
 export interface Style {
   bold: boolean
@@ -291,3 +343,18 @@ export declare function toMarkdown(path: string): Promise<string>
  * Rejects with an `Error` carrying a `ConvertErrorCode` on `code`.
  */
 export declare function toMarkdownBytes(bytes: Uint8Array, format?: Format | undefined | null): Promise<string>
+
+/**
+ * Convert an in-memory document to Markdown, keeping what the conversion
+ * observed about the source document. Same conversion as `toMarkdownBytes`,
+ * same single pass over the bytes; it reports what the Markdown alone
+ * cannot carry.
+ *
+ * Only PDFs observe anything (`pdf`): page count, whether the document is
+ * text-based or scanned, which pages needed OCR and so are absent from the
+ * Markdown, and whether broken font encodings may have garbled it. Every
+ * other format reports `null`.
+ *
+ * Rejects with an `Error` carrying a `ConvertErrorCode` on `code`.
+ */
+export declare function toMarkdownBytesWithMetadata(bytes: Uint8Array, format?: Format | undefined | null): Promise<Conversion>

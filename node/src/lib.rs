@@ -69,6 +69,78 @@ impl From<anydoc::Format> for Format {
     }
 }
 
+/// How a PDF stores its content, which is what decides whether text
+/// extraction can reach it.
+#[napi(string_enum)]
+#[allow(non_camel_case_types)]
+pub enum PdfType {
+    /// Extractable text (the document carries text operators).
+    textBased,
+    /// Scanned: images only, no text operators.
+    scanned,
+    /// Mostly images, with minimal or no text.
+    imageBased,
+    /// Text on some pages, image-heavy on others.
+    mixed,
+}
+
+impl From<anydoc::PdfType> for PdfType {
+    fn from(pdf_type: anydoc::PdfType) -> Self {
+        match pdf_type {
+            anydoc::PdfType::TextBased => PdfType::textBased,
+            anydoc::PdfType::Scanned => PdfType::scanned,
+            anydoc::PdfType::ImageBased => PdfType::imageBased,
+            anydoc::PdfType::Mixed => PdfType::mixed,
+        }
+    }
+}
+
+/// What the PDF pipeline determined about a PDF in the course of converting
+/// it. Costs nothing beyond the conversion itself: it is the same single
+/// pass, reported instead of discarded.
+#[napi(object)]
+pub struct PdfMetadata {
+    /// Pages in the document, whether or not their text was extractable.
+    pub page_count: u32,
+    /// How the document stores its content.
+    pub pdf_type: PdfType,
+    /// 1-indexed pages whose text was not extractable and would need OCR.
+    /// Non-empty here means the Markdown is missing those pages: the rest of
+    /// the document still converted.
+    pub pages_needing_ocr: Vec<u32>,
+    /// Broken font encodings were detected, so the extracted text may be
+    /// garbled even though extraction succeeded.
+    pub has_encoding_issues: bool,
+}
+
+impl From<anydoc::PdfMetadata> for PdfMetadata {
+    fn from(metadata: anydoc::PdfMetadata) -> Self {
+        PdfMetadata {
+            page_count: metadata.page_count,
+            pdf_type: metadata.pdf_type.into(),
+            pages_needing_ocr: metadata.pages_needing_ocr,
+            has_encoding_issues: metadata.has_encoding_issues,
+        }
+    }
+}
+
+/// A conversion's Markdown, plus what the format observed about the source
+/// document.
+#[napi(object)]
+pub struct Conversion {
+    /// The GitHub-Flavored Markdown.
+    pub markdown: String,
+    /// What the PDF pipeline observed, and `null` for every other format,
+    /// which observes none of it.
+    pub pdf: Option<PdfMetadata>,
+}
+
+impl From<anydoc::Conversion> for Conversion {
+    fn from(conversion: anydoc::Conversion) -> Self {
+        Conversion { markdown: conversion.markdown, pdf: conversion.pdf.map(Into::into) }
+    }
+}
+
 /// Detect the format from the content itself: the signature and identity each
 /// container specification designates (PDF header, RTF open group, OLE stream
 /// names, ZIP package mimetype/content types). Plain-text formats (CSV) carry
@@ -112,6 +184,29 @@ pub fn to_markdown_bytes(
     format: Option<Format>,
 ) -> AsyncTask<MarkdownBytesTask> {
     AsyncTask::new(MarkdownBytesTask {
+        bytes: bytes.to_vec(),
+        format: format.map(Into::into),
+        failure: Failure::default(),
+    })
+}
+
+/// Convert an in-memory document to Markdown, keeping what the conversion
+/// observed about the source document. Same conversion as `toMarkdownBytes`,
+/// same single pass over the bytes; it reports what the Markdown alone
+/// cannot carry.
+///
+/// Only PDFs observe anything (`pdf`): page count, whether the document is
+/// text-based or scanned, which pages needed OCR and so are absent from the
+/// Markdown, and whether broken font encodings may have garbled it. Every
+/// other format reports `null`.
+///
+/// Rejects with an `Error` carrying a `ConvertErrorCode` on `code`.
+#[napi(ts_return_type = "Promise<Conversion>")]
+pub fn to_markdown_bytes_with_metadata(
+    bytes: Uint8Array,
+    format: Option<Format>,
+) -> AsyncTask<ConversionTask> {
+    AsyncTask::new(ConversionTask {
         bytes: bytes.to_vec(),
         format: format.map(Into::into),
         failure: Failure::default(),
@@ -198,6 +293,30 @@ impl Task for MarkdownBytesTask {
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
         Ok(output)
+    }
+
+    fn reject(&mut self, env: Env, error: Error) -> Result<Self::JsValue> {
+        Err(self.failure.reject(env, error))
+    }
+}
+
+pub struct ConversionTask {
+    bytes: Vec<u8>,
+    format: Option<anydoc::Format>,
+    failure: Failure,
+}
+
+impl Task for ConversionTask {
+    type Output = anydoc::Conversion;
+    type JsValue = Conversion;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        anydoc::to_markdown_bytes_with_metadata(&self.bytes, self.format)
+            .map_err(|e| self.failure.capture(e))
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output.into())
     }
 
     fn reject(&mut self, env: Env, error: Error) -> Result<Self::JsValue> {
